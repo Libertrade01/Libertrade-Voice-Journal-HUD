@@ -371,7 +371,7 @@ class JournalHUD(QWidget):
         self.hud.hide()
         self.pill.show()
         self.setFixedSize(230, 36)
-        self.move(self._screen.right() - 230 - 16, self._screen.top() + 16)
+        self.move(self._screen.x() + int(self._screen.width() * 0.75) - 115, self._screen.top() + 16)
 
     def _enter_hud(self):
         self.pill.hide()
