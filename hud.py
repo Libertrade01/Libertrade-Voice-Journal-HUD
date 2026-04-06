@@ -6,14 +6,8 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QTimer, QThread, pyqtSignal
 
 from time_utils import get_et_time_str, get_session_phase, get_trading_day, is_rth
-from supabase_client import log_entry, get_today_entries
-
-# ── Emotions (11 total) ────────────────────────────────────────────────────────
-EMOTIONS = [
-    'Neutral', 'Focused', 'Confident', 'Calm',
-    'Overconfident', 'Anxious', 'Frustrated', 'FOMO',
-    'Revenge', 'Hesitant', 'Impatient',
-]
+from supabase_client import log_entry, get_today_entries, update_ai_response
+from coach import get_coaching_response
 
 # ── Colour palette (matches LibertradeDeck) ───────────────────────────────────
 BG     = '#0f0f0f'
@@ -25,6 +19,146 @@ MUTED  = '#606060'
 TEAL   = '#2dd4bf'
 PURPLE = '#a78bfa'
 GREEN  = '#22c55e'
+AMBER  = '#f59e0b'
+RED    = '#ef4444'
+
+# ── Emotions: rows and colour mapping ─────────────────────────────────────────
+EMO_ROWS = [
+    ['Neutral', 'Focused', 'Confident', 'Calm', 'Patient'],   # green
+    ['Overconfident', 'FOMO', 'Revenge'],                      # red
+    ['Anxious', 'Frustrated', 'Hesitant', 'Impatient', 'Cautious'],  # amber / teal
+]
+EMOTIONS = [e for row in EMO_ROWS for e in row]
+
+EMO_COLOR = {
+    'Neutral': GREEN, 'Focused': GREEN, 'Confident': GREEN,
+    'Calm': GREEN,    'Patient': GREEN,
+    'Overconfident': RED, 'FOMO': RED, 'Revenge': RED,
+    'Anxious': AMBER, 'Frustrated': AMBER, 'Hesitant': AMBER, 'Impatient': AMBER,
+    'Cautious': TEAL,
+}
+
+
+def _hex_to_rgb(color):
+    h = color.lstrip('#')
+    return f"{int(h[0:2], 16)}, {int(h[2:4], 16)}, {int(h[4:6], 16)}"
+
+
+# ── Mental game coach trigger set ────────────────────────────────────────────
+TRIGGER_EMOTIONS = {
+    'Overconfident', 'FOMO', 'Revenge',
+    'Anxious', 'Frustrated', 'Hesitant', 'Impatient',
+    'Cautious',
+}
+
+
+# ── Mental game coach thread ──────────────────────────────────────────────────
+class CoachThread(QThread):
+    response_ready = pyqtSignal(str, str)  # tier, message
+
+    def __init__(self, text, emotions, session_phase, et_time, entry_id):
+        super().__init__()
+        self.text          = text
+        self.emotions      = emotions
+        self.session_phase = session_phase
+        self.et_time       = et_time
+        self.entry_id      = entry_id
+
+    def run(self):
+        try:
+            tier, message = get_coaching_response(
+                self.text, self.emotions, self.session_phase, self.et_time
+            )
+            if tier and message:
+                self.response_ready.emit(tier, message)
+        except Exception as e:
+            print(f'[coach] {e}')
+
+
+# ── Mental game coach overlay ─────────────────────────────────────────────────
+class CoachOverlay(QWidget):
+
+    _TIER_COLORS = {'CAUTION': RED, 'ADVICE': AMBER, 'CHECK': TEAL}
+
+    def __init__(self, tier, message):
+        super().__init__()
+        color = self._TIER_COLORS.get(tier, TEAL)
+        rgb   = _hex_to_rgb(color)
+
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint  |
+            Qt.WindowType.WindowStaysOnTopHint |
+            Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        card = QFrame()
+        card.setFixedWidth(500)
+        card.setStyleSheet(f'''
+            QFrame {{
+                background: {BG};
+                border: 1px solid {color};
+                border-radius: 14px;
+            }}
+            QLabel {{ background: transparent; border: none; }}
+        ''')
+
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(22, 18, 22, 22)
+        cl.setSpacing(12)
+
+        # Tier label + dismiss hint
+        hrow = QHBoxLayout()
+        tier_lbl = QLabel(tier)
+        tier_lbl.setStyleSheet(
+            f'color: {color}; font-size: 10px; font-weight: 700; '
+            f'letter-spacing: 3px; font-family: "JetBrains Mono", monospace;'
+        )
+        hrow.addWidget(tier_lbl)
+        hrow.addStretch()
+        dim_lbl = QLabel('esc or click to dismiss')
+        dim_lbl.setStyleSheet(f'color: {MUTED}; font-size: 10px;')
+        hrow.addWidget(dim_lbl)
+        cl.addLayout(hrow)
+
+        # Accent line
+        sep = QFrame()
+        sep.setFixedHeight(1)
+        sep.setStyleSheet(f'background: rgba({rgb}, 0.3); border: none;')
+        cl.addWidget(sep)
+
+        # Message
+        msg_lbl = QLabel(message)
+        msg_lbl.setWordWrap(True)
+        msg_lbl.setFixedWidth(456)
+        msg_lbl.setStyleSheet(f'color: {TEXT}; font-size: 13px;')
+        cl.addWidget(msg_lbl)
+
+        outer.addWidget(card)
+
+        self.adjustSize()
+        scr = QApplication.primaryScreen().availableGeometry()
+        self.move(
+            scr.x() + (scr.width()  - self.width())  // 2,
+            scr.y() + (scr.height() - self.height()) // 2,
+        )
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def mousePressEvent(self, event):
+        self.close()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self.close()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.activateWindow()
+        self.raise_()
+        self.setFocus()
 
 
 # ── Global hotkey thread ──────────────────────────────────────────────────────
@@ -64,8 +198,10 @@ class JournalHUD(QWidget):
         super().__init__()
         self.is_minimised  = True
         self.selected_emotions = set()
+        self.morning_checkin   = False
         self.drag_pos      = None
         self._pulse_on     = True
+        self._pill_pos     = None  # remembered position across expand/collapse
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint  |
@@ -74,7 +210,7 @@ class JournalHUD(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
-        self._screen = QApplication.primaryScreen().availableGeometry()
+        self._screen = QApplication.primaryScreen().availableGeometry()  # initial default only
         self._build_ui()
         self._enter_pill()
 
@@ -227,7 +363,7 @@ class JournalHUD(QWidget):
         # Emotion buttons
         b.addWidget(self._section_label('EMOTION'))
         self.emotion_btns = {}
-        for row_emos in [EMOTIONS[:4], EMOTIONS[4:8], EMOTIONS[8:]]:
+        for row_emos in EMO_ROWS:
             b.addWidget(self._build_emotion_row(row_emos))
 
         # Lesson textarea
@@ -242,6 +378,21 @@ class JournalHUD(QWidget):
             lambda: self._auto_resize(self.lesson_box, 48)
         )
         b.addWidget(self.lesson_box)
+
+        # Quick tags
+        tag_row = QFrame()
+        tag_row.setStyleSheet('background: transparent; border: none;')
+        tl = QHBoxLayout(tag_row)
+        tl.setContentsMargins(0, 4, 0, 0)
+        tl.setSpacing(6)
+        self.morning_btn = QPushButton('☀  Morning Check-in')
+        self.morning_btn.setFixedHeight(26)
+        self.morning_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.morning_btn.setStyleSheet(self._tag_btn_style(False))
+        self.morning_btn.clicked.connect(self._toggle_morning)
+        tl.addWidget(self.morning_btn)
+        tl.addStretch()
+        b.addWidget(tag_row)
 
         # Submit row
         sub_row = QFrame()
@@ -277,7 +428,7 @@ class JournalHUD(QWidget):
             btn = QPushButton(emo)
             btn.setFixedHeight(24)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setStyleSheet(self._emo_style(False))
+            btn.setStyleSheet(self._emo_style(False, emo))
             btn.clicked.connect(lambda _, e=emo: self._toggle_emotion(e))
             self.emotion_btns[emo] = btn
             rl.addWidget(btn)
@@ -340,15 +491,15 @@ class JournalHUD(QWidget):
             }}
         '''
 
-    def _emo_style(self, selected):
-        if selected:
+    def _tag_btn_style(self, active):
+        if active:
             return f'''
                 QPushButton {{
-                    background: rgba(45,212,191,0.12);
-                    color: {TEAL};
-                    border: 1px solid {TEAL};
+                    background: rgba(250,204,21,0.12);
+                    color: #facc15;
+                    border: 1px solid #facc15;
                     border-radius: 999px;
-                    padding: 0 10px; font-size: 11px;
+                    padding: 0 12px; font-size: 11px; font-weight: 600;
                 }}
             '''
         return f'''
@@ -357,7 +508,7 @@ class JournalHUD(QWidget):
                 color: {MUTED};
                 border: 1px solid {BORDER};
                 border-radius: 999px;
-                padding: 0 10px; font-size: 11px;
+                padding: 0 12px; font-size: 11px;
             }}
             QPushButton:hover {{
                 color: {TEXT};
@@ -365,20 +516,70 @@ class JournalHUD(QWidget):
             }}
         '''
 
+    def _emo_style(self, selected, emo='Neutral'):
+        color = EMO_COLOR.get(emo, TEAL)
+        rgb   = _hex_to_rgb(color)
+        if selected:
+            return f'''
+                QPushButton {{
+                    background: rgba({rgb}, 0.15);
+                    color: {color};
+                    border: 1px solid {color};
+                    border-radius: 999px;
+                    padding: 0 10px; font-size: 11px;
+                }}
+            '''
+        return f'''
+            QPushButton {{
+                background: rgba({rgb}, 0.05);
+                color: rgba({rgb}, 0.7);
+                border: 1px solid rgba({rgb}, 0.18);
+                border-radius: 999px;
+                padding: 0 10px; font-size: 11px;
+            }}
+            QPushButton:hover {{
+                color: {color};
+                border-color: rgba({rgb}, 0.4);
+            }}
+        '''
+
+    # ── Helpers ── screen detection ───────────────────────────────────────────
+
+    def _active_screen(self):
+        """Return the available geometry of whichever screen the window is on.
+        Uses top-left corner so a resize can't shift the detected screen."""
+        screen = QApplication.screenAt(self.frameGeometry().topLeft())
+        if screen is None:
+            screen = QApplication.primaryScreen()
+        return screen.availableGeometry()
+
     # ── State management ──────────────────────────────────────────────────────
 
     def _enter_pill(self):
         self.hud.hide()
         self.pill.show()
         self.setFixedSize(230, 36)
-        self.move(self._screen.x() + int(self._screen.width() * 0.75) - 115, self._screen.top() + 16)
+        if self._pill_pos is not None:
+            # Return to wherever the user last had it
+            scr = self._active_screen()
+            x = max(scr.left(), min(self._pill_pos.x(), scr.right() - 230))
+            y = max(scr.top(),  min(self._pill_pos.y(), scr.bottom() - 36))
+            self.move(x, y)
+        else:
+            # First launch default: top-right of primary screen
+            scr = self._screen
+            self.move(scr.x() + int(scr.width() * 0.75) - 115, scr.top() + 16)
 
     def _enter_hud(self):
+        pill_pos = self.pos()
+        scr = self._active_screen()  # detect screen BEFORE any resize
         self.pill.hide()
         self._refresh_log()
         self.hud.show()
         self._fit_window()
-        self.move(self._screen.right() - 380 - 16, self._screen.top() + 16)
+        x = max(scr.left(), min(pill_pos.x(), scr.right() - 380))
+        y = max(scr.top(),  min(pill_pos.y(), scr.bottom() - self.height()))
+        self.move(x, y)
         QTimer.singleShot(50, lambda: self.textarea.setFocus())
 
     def _auto_resize(self, widget, min_h):
@@ -391,7 +592,8 @@ class JournalHUD(QWidget):
         if self.is_minimised:
             return
         self.setMinimumSize(0, 0)
-        self.setMaximumSize(380, self._screen.height() - 48)
+        scr = self._active_screen()
+        self.setMaximumSize(380, scr.height() - 48)
         # Sum known fixed heights rather than relying on sizeHint
         # header=40, body_margins=22, thought_lbl=16, emotion_lbl=16,
         # 3 emotion rows=72, lessons_lbl=16, submit_row=34, 8 gaps of 8px=64, log=34
@@ -406,51 +608,80 @@ class JournalHUD(QWidget):
             self.collapse()
 
     def expand(self):
+        self._pill_pos = self.pos()  # save pill position before anything moves
         self.is_minimised = False
         self._enter_hud()
 
     def collapse(self):
         self.is_minimised = True
         self.selected_emotions.clear()
-        for btn in self.emotion_btns.values():
-            btn.setStyleSheet(self._emo_style(False))
+        for emo, btn in self.emotion_btns.items():
+            btn.setStyleSheet(self._emo_style(False, emo))
+        self.morning_checkin = False
+        self.morning_btn.setStyleSheet(self._tag_btn_style(False))
         self.textarea.clear()
         self.lesson_box.clear()
         self._enter_pill()
 
     # ── Actions ───────────────────────────────────────────────────────────────
 
+    def _toggle_morning(self):
+        self.morning_checkin = not self.morning_checkin
+        self.morning_btn.setStyleSheet(self._tag_btn_style(self.morning_checkin))
+
     def _toggle_emotion(self, emo):
         btn = self.emotion_btns[emo]
         if emo in self.selected_emotions:
             self.selected_emotions.discard(emo)
-            btn.setStyleSheet(self._emo_style(False))
+            btn.setStyleSheet(self._emo_style(False, emo))
         else:
             self.selected_emotions.add(emo)
-            btn.setStyleSheet(self._emo_style(True))
+            btn.setStyleSheet(self._emo_style(True, emo))
 
     def submit_entry(self):
-        text   = self.textarea.toPlainText().strip()
-        lesson = self.lesson_box.toPlainText().strip()
+        text     = self.textarea.toPlainText().strip()
+        lesson   = self.lesson_box.toPlainText().strip()
         emotions = [e.lower() for e in self.selected_emotions]
+        tags     = ['morning-check-in'] if self.morning_checkin else []
 
+        entry_id = None
         try:
-            log_entry(
+            entry_id = log_entry(
                 et_time=get_et_time_str(),
                 session_phase=get_session_phase(),
                 text=text,
                 emotions=emotions,
                 trading_day=get_trading_day(),
                 lesson=lesson,
+                tags=tags,
             )
         except Exception as e:
             print(f'[submit] error: {e}')
 
-        # Flash success, then collapse
-        self.textarea.setStyleSheet(
-            self._textarea_style().replace(f'background: {BG2}', 'background: rgba(34,197,94,0.12)')
+        triggered = self.selected_emotions & TRIGGER_EMOTIONS
+        if triggered and entry_id:
+            self._fire_coach(text, list(self.selected_emotions), entry_id)
+
+        self.collapse()
+
+    def _fire_coach(self, text, emotions, entry_id):
+        self._coach_thread = CoachThread(
+            text=text,
+            emotions=emotions,
+            session_phase=get_session_phase(),
+            et_time=get_et_time_str(),
+            entry_id=entry_id,
         )
-        QTimer.singleShot(1_200, self.collapse)
+        self._coach_thread.response_ready.connect(self._on_coach_response)
+        self._coach_thread.start()
+
+    def _on_coach_response(self, tier, message):
+        self._overlay = CoachOverlay(tier, message)
+        self._overlay.show()
+        try:
+            update_ai_response(self._coach_thread.entry_id, f'[{tier}] {message}')
+        except Exception as e:
+            print(f'[coach] save error: {e}')
 
     # ── Log strip ─────────────────────────────────────────────────────────────
 

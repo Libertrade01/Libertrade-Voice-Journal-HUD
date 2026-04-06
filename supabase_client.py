@@ -10,15 +10,23 @@ client = create_client(
 )
 
 
-def log_entry(et_time, session_phase, text, emotions, trading_day, lesson=None):
-    client.table('intraday_journal').insert({
+def log_entry(et_time, session_phase, text, emotions, trading_day, lesson=None, tags=None):
+    result = client.table('intraday_journal').insert({
         'et_time':       et_time,
         'session_phase': session_phase,
         'dictated_text': text or None,
         'emotions':      emotions,
         'trading_day':   str(trading_day),
         'lesson_text':   lesson or None,
+        'tags':          tags or [],
     }).execute()
+    return result.data[0]['id'] if result.data else None
+
+
+def update_ai_response(entry_id, ai_response):
+    client.table('intraday_journal').update({
+        'ai_response': ai_response,
+    }).eq('id', entry_id).execute()
 
 
 def get_today_entries(trading_day):
