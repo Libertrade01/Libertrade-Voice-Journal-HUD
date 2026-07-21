@@ -21,22 +21,22 @@ def make_icon(size=256):
 
     r = size // 5  # corner radius
 
-    # Dark background
-    draw.rounded_rectangle([0, 0, size - 1, size - 1], radius=r, fill='#111111')
+    # Graphite background (Trade Desk)
+    draw.rounded_rectangle([0, 0, size - 1, size - 1], radius=r, fill='#111217')
 
-    # Teal header strip (top third — references the HUD pill)
+    # Saltire blue header strip (top third — references the HUD pill)
     strip_h = size // 3
-    draw.rounded_rectangle([0, 0, size - 1, strip_h], radius=r, fill='#2dd4bf')
+    draw.rounded_rectangle([0, 0, size - 1, strip_h], radius=r, fill='#0065bd')
     # Square off the bottom of the strip
-    draw.rectangle([0, strip_h - r, size, strip_h], fill='#2dd4bf')
+    draw.rectangle([0, strip_h - r, size, strip_h], fill='#0065bd')
 
-    # White pulse dot (left side of strip, like the HUD)
+    # Dark pulse dot (left side of strip, like the HUD)
     dot_r = size // 16
     dot_x = size // 5
     dot_y = strip_h // 2
     draw.ellipse(
         [dot_x - dot_r, dot_y - dot_r, dot_x + dot_r, dot_y + dot_r],
-        fill='#0f0f0f'
+        fill='#111217'
     )
 
     # Two muted journal lines (lower section)
@@ -51,7 +51,7 @@ def make_icon(size=256):
         draw.rounded_rectangle(
             [margin_x, y, margin_x + width, y + line_h],
             radius=line_r,
-            fill='#333333'
+            fill='#2a2d38'
         )
 
     return img

@@ -1,32 +1,49 @@
 import sys
+import os
+import subprocess
+from pathlib import Path
+from datetime import date
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QLabel, QPushButton, QTextEdit,
-    QHBoxLayout, QVBoxLayout, QScrollArea, QFrame
+    QHBoxLayout, QVBoxLayout, QScrollArea, QFrame, QGraphicsDropShadowEffect
 )
 from PyQt6.QtCore import Qt, QTimer, QThread, pyqtSignal
+from PyQt6.QtGui import QColor
 
-from time_utils import get_et_time_str, get_session_phase, get_trading_day, is_rth
+from time_utils import get_et_time_str, get_session_phase, get_trading_day
 from supabase_client import log_entry, get_today_entries, update_ai_response
 from coach import get_coaching_response
 
-# ── Colour palette (matches LibertradeDeck) ───────────────────────────────────
-BG     = '#0f0f0f'
-BG2    = '#1a1a1a'
-BG3    = '#141414'
-BORDER = '#2a2a2a'
-TEXT   = '#ffffff'
-MUTED  = '#606060'
-TEAL   = '#2dd4bf'
-PURPLE = '#a78bfa'
+# ── Knowledge Base paths ──────────────────────────────────────────────────────
+_KB         = Path(__file__).parent.parent / 'Knowledge Base'
+_REVIEWS    = _KB / 'reviews'
+_SCREENSHOTS = _REVIEWS / 'screenshots'
+_TEMPLATE   = _REVIEWS / '_template.md'
+
+# ── Colour palette (Trade Desk graphite + saltire blue) ───────────────────────
+BG     = '#111217'
+BG2    = '#16171e'
+BG3    = '#1b1c24'
+BORDER = '#22242e'
+BORDER2 = '#2a2d38'
+TEXT   = '#e8eaef'
+MUTED  = '#6b7280'
+BRAND  = '#0065bd'
 GREEN  = '#22c55e'
 AMBER  = '#f59e0b'
 RED    = '#ef4444'
+
+FONT_MONO = '"JetBrains Mono", "DM Mono", monospace'
+FONT_SANS = '"DM Sans", system-ui, -apple-system, sans-serif'
+
+PILL_W = 168
+PILL_H = 40
 
 # ── Emotions: rows and colour mapping ─────────────────────────────────────────
 EMO_ROWS = [
     ['Neutral', 'Focused', 'Confident', 'Calm', 'Patient'],   # green
     ['Overconfident', 'FOMO', 'Revenge'],                      # red
-    ['Anxious', 'Frustrated', 'Hesitant', 'Impatient', 'Cautious'],  # amber / teal
+    ['Anxious', 'Frustrated', 'Hesitant', 'Impatient', 'Cautious'],  # amber / brand
 ]
 EMOTIONS = [e for row in EMO_ROWS for e in row]
 
@@ -35,7 +52,7 @@ EMO_COLOR = {
     'Calm': GREEN,    'Patient': GREEN,
     'Overconfident': RED, 'FOMO': RED, 'Revenge': RED,
     'Anxious': AMBER, 'Frustrated': AMBER, 'Hesitant': AMBER, 'Impatient': AMBER,
-    'Cautious': TEAL,
+    'Cautious': BRAND,
 }
 
 
@@ -78,11 +95,11 @@ class CoachThread(QThread):
 # ── Mental game coach overlay ─────────────────────────────────────────────────
 class CoachOverlay(QWidget):
 
-    _TIER_COLORS = {'CAUTION': RED, 'ADVICE': AMBER, 'CHECK': TEAL}
+    _TIER_COLORS = {'CAUTION': RED, 'ADVICE': AMBER, 'CHECK': BRAND}
 
     def __init__(self, tier, message):
         super().__init__()
-        color = self._TIER_COLORS.get(tier, TEAL)
+        color = self._TIER_COLORS.get(tier, BRAND)
         rgb   = _hex_to_rgb(color)
 
         self.setWindowFlags(
@@ -93,7 +110,7 @@ class CoachOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setContentsMargins(12, 12, 12, 12)
 
         card = QFrame()
         card.setFixedWidth(500)
@@ -105,6 +122,11 @@ class CoachOverlay(QWidget):
             }}
             QLabel {{ background: transparent; border: none; }}
         ''')
+        shadow = QGraphicsDropShadowEffect(card)
+        shadow.setBlurRadius(28)
+        shadow.setOffset(0, 8)
+        shadow.setColor(QColor(0, 0, 0, 160))
+        card.setGraphicsEffect(shadow)
 
         cl = QVBoxLayout(card)
         cl.setContentsMargins(22, 18, 22, 22)
@@ -115,26 +137,26 @@ class CoachOverlay(QWidget):
         tier_lbl = QLabel(tier)
         tier_lbl.setStyleSheet(
             f'color: {color}; font-size: 10px; font-weight: 700; '
-            f'letter-spacing: 3px; font-family: "JetBrains Mono", monospace;'
+            f'letter-spacing: 3px; font-family: {FONT_MONO};'
         )
         hrow.addWidget(tier_lbl)
         hrow.addStretch()
         dim_lbl = QLabel('esc or click to dismiss')
-        dim_lbl.setStyleSheet(f'color: {MUTED}; font-size: 10px;')
+        dim_lbl.setStyleSheet(f'color: {MUTED}; font-size: 10px; font-family: {FONT_SANS};')
         hrow.addWidget(dim_lbl)
         cl.addLayout(hrow)
 
         # Accent line
         sep = QFrame()
         sep.setFixedHeight(1)
-        sep.setStyleSheet(f'background: rgba({rgb}, 0.3); border: none;')
+        sep.setStyleSheet(f'background: rgba({rgb}, 0.35); border: none;')
         cl.addWidget(sep)
 
         # Message
         msg_lbl = QLabel(message)
         msg_lbl.setWordWrap(True)
         msg_lbl.setFixedWidth(456)
-        msg_lbl.setStyleSheet(f'color: {TEXT}; font-size: 13px;')
+        msg_lbl.setStyleSheet(f'color: {TEXT}; font-size: 13px; font-family: {FONT_SANS};')
         cl.addWidget(msg_lbl)
 
         outer.addWidget(card)
@@ -233,44 +255,48 @@ class JournalHUD(QWidget):
 
     def _build_ui(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
+        # Margins leave room for drop shadows
+        root.setContentsMargins(10, 10, 10, 10)
         root.setSpacing(0)
 
         # ── PILL ──────────────────────────────────────────────────────────────
         self.pill = QFrame()
-        self.pill.setFixedSize(230, 36)
+        self.pill.setFixedSize(PILL_W, PILL_H)
         self.pill.setStyleSheet(f'''
             QFrame {{
                 background: {BG};
                 border: 1px solid {BORDER};
-                border-radius: 18px;
+                border-radius: {PILL_H // 2}px;
             }}
             QLabel {{
                 background: transparent;
                 border: none;
             }}
         ''')
+        pill_shadow = QGraphicsDropShadowEffect(self.pill)
+        pill_shadow.setBlurRadius(22)
+        pill_shadow.setOffset(0, 4)
+        pill_shadow.setColor(QColor(0, 0, 0, 140))
+        self.pill.setGraphicsEffect(pill_shadow)
+
         pl = QHBoxLayout(self.pill)
-        pl.setContentsMargins(12, 0, 14, 0)
+        pl.setContentsMargins(14, 0, 14, 0)
         pl.setSpacing(8)
 
+        brand_rgb = _hex_to_rgb(BRAND)
         self.pill_dot  = QLabel('●')
-        self.pill_dot.setStyleSheet(f'color: {GREEN}; font-size: 8px;')
+        self.pill_dot.setStyleSheet(f'color: {BRAND}; font-size: 8px;')
         pl.addWidget(self.pill_dot)
 
         self.pill_time = QLabel(get_et_time_str())
         self.pill_time.setStyleSheet(
-            f'color: {TEXT}; font-family: "JetBrains Mono", monospace; font-size: 12px; font-weight: 500;'
+            f'color: {TEXT}; font-family: {FONT_MONO}; font-size: 12px; font-weight: 500;'
         )
         pl.addWidget(self.pill_time)
 
-        lbl = QLabel('JOURNAL')
-        lbl.setStyleSheet(f'color: {MUTED}; font-size: 10px; letter-spacing: 2px;')
-        pl.addWidget(lbl)
-
-        pl.addSpacing(6)
+        pl.addStretch()
         arr = QLabel('→')
-        arr.setStyleSheet(f'color: rgba(255,255,255,0.35); font-size: 11px;')
+        arr.setStyleSheet(f'color: rgba({brand_rgb}, 0.45); font-size: 11px;')
         pl.addWidget(arr)
 
         # Click to expand, drag to move (distinguished by movement threshold)
@@ -289,9 +315,15 @@ class JournalHUD(QWidget):
             QFrame#hud {{
                 background: {BG};
                 border: 1px solid {BORDER};
-                border-radius: 12px;
+                border-radius: 14px;
             }}
         ''')
+        hud_shadow = QGraphicsDropShadowEffect(self.hud)
+        hud_shadow.setBlurRadius(32)
+        hud_shadow.setOffset(0, 10)
+        hud_shadow.setColor(QColor(0, 0, 0, 170))
+        self.hud.setGraphicsEffect(hud_shadow)
+
         hl = QVBoxLayout(self.hud)
         hl.setContentsMargins(0, 0, 0, 0)
         hl.setSpacing(0)
@@ -307,16 +339,16 @@ class JournalHUD(QWidget):
         hdr.setFixedHeight(40)
         hdr.setStyleSheet(f'background: transparent; border-bottom: 1px solid {BORDER};')
         h = QHBoxLayout(hdr)
-        h.setContentsMargins(14, 0, 14, 0)
+        h.setContentsMargins(16, 0, 16, 0)
         h.setSpacing(8)
 
         self.hud_dot  = QLabel('●')
-        self.hud_dot.setStyleSheet(f'color: {GREEN}; font-size: 8px;')
+        self.hud_dot.setStyleSheet(f'color: {BRAND}; font-size: 8px;')
         h.addWidget(self.hud_dot)
 
         self.hud_time = QLabel(get_et_time_str())
         self.hud_time.setStyleSheet(
-            f'color: {TEXT}; font-family: "JetBrains Mono", monospace; font-size: 12px; font-weight: 500;'
+            f'color: {TEXT}; font-family: {FONT_MONO}; font-size: 12px; font-weight: 500;'
         )
         h.addWidget(self.hud_time)
         h.addStretch()
@@ -327,15 +359,14 @@ class JournalHUD(QWidget):
         hdr.mouseReleaseEvent = lambda e: setattr(self, 'drag_pos', None)
         hdr.setCursor(Qt.CursorShape.SizeAllCursor)
 
-        min_lbl = QLabel('minimise ↓')
-        min_lbl.setStyleSheet(f'color: {MUTED}; font-size: 10px;')
+        min_lbl = QLabel('↓')
+        min_lbl.setStyleSheet(
+            f'color: {MUTED}; font-size: 12px; font-family: {FONT_MONO}; padding: 4px 2px;'
+        )
+        min_lbl.setToolTip('Minimise')
         min_lbl.setCursor(Qt.CursorShape.PointingHandCursor)
         min_lbl.mousePressEvent = lambda _: self.collapse()
         h.addWidget(min_lbl)
-
-        dim = QLabel('●')
-        dim.setStyleSheet(f'color: {BORDER}; font-size: 9px;')
-        h.addWidget(dim)
 
         return hdr
 
@@ -343,20 +374,20 @@ class JournalHUD(QWidget):
         body = QFrame()
         body.setStyleSheet('background: transparent; border: none;')
         b = QVBoxLayout(body)
-        b.setContentsMargins(14, 12, 14, 10)
-        b.setSpacing(8)
+        b.setContentsMargins(16, 14, 16, 12)
+        b.setSpacing(10)
 
-        # Thought textarea
+        # Thought textarea — primary surface
         b.addWidget(self._section_label('THOUGHT'))
         self.textarea = JournalTextEdit()
         self.textarea.setPlaceholderText('Speak your thought...')
-        self.textarea.setMinimumHeight(60)
-        self.textarea.setFixedHeight(60)
+        self.textarea.setMinimumHeight(72)
+        self.textarea.setFixedHeight(72)
         self.textarea.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.textarea.setStyleSheet(self._textarea_style())
         self.textarea.submit_requested.connect(self.submit_entry)
         self.textarea.document().contentsChanged.connect(
-            lambda: self._auto_resize(self.textarea, 60)
+            lambda: self._auto_resize(self.textarea, 72)
         )
         b.addWidget(self.textarea)
 
@@ -366,55 +397,78 @@ class JournalHUD(QWidget):
         for row_emos in EMO_ROWS:
             b.addWidget(self._build_emotion_row(row_emos))
 
-        # Lesson textarea
-        b.addWidget(self._section_label('LESSONS & REFLECTIONS', color=PURPLE))
+        # Lesson textarea — secondary
+        b.addWidget(self._section_label('LESSONS & REFLECTIONS'))
         self.lesson_box = QTextEdit()
         self.lesson_box.setPlaceholderText('Capture a lesson or observation...')
-        self.lesson_box.setMinimumHeight(48)
-        self.lesson_box.setFixedHeight(48)
+        self.lesson_box.setMinimumHeight(44)
+        self.lesson_box.setFixedHeight(44)
         self.lesson_box.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.lesson_box.setStyleSheet(self._textarea_style(accent=PURPLE))
+        self.lesson_box.setStyleSheet(self._textarea_style(secondary=True))
         self.lesson_box.document().contentsChanged.connect(
-            lambda: self._auto_resize(self.lesson_box, 48)
+            lambda: self._auto_resize(self.lesson_box, 44)
         )
         b.addWidget(self.lesson_box)
 
-        # Quick tags
-        tag_row = QFrame()
-        tag_row.setStyleSheet('background: transparent; border: none;')
-        tl = QHBoxLayout(tag_row)
-        tl.setContentsMargins(0, 4, 0, 0)
-        tl.setSpacing(6)
-        self.morning_btn = QPushButton('☀  Morning Check-in')
-        self.morning_btn.setFixedHeight(26)
+        # Footer: ghost actions + brand Submit
+        footer = QFrame()
+        footer.setStyleSheet('background: transparent; border: none;')
+        fl = QHBoxLayout(footer)
+        fl.setContentsMargins(0, 6, 0, 0)
+        fl.setSpacing(6)
+
+        self.morning_btn = QPushButton('☀  Morning')
+        self.morning_btn.setFixedHeight(28)
         self.morning_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.morning_btn.setStyleSheet(self._tag_btn_style(False))
         self.morning_btn.clicked.connect(self._toggle_morning)
-        tl.addWidget(self.morning_btn)
-        tl.addStretch()
-        b.addWidget(tag_row)
+        fl.addWidget(self.morning_btn)
 
-        # Submit row
-        sub_row = QFrame()
-        sub_row.setStyleSheet('background: transparent; border: none;')
-        sl = QHBoxLayout(sub_row)
-        sl.setContentsMargins(0, 4, 0, 0)
-        sl.addStretch()
+        eod_btn = QPushButton('📷')
+        eod_btn.setFixedSize(28, 28)
+        eod_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        eod_btn.setToolTip('Open screenshots folder')
+        eod_btn.setStyleSheet(f'''
+            QPushButton {{
+                background: transparent;
+                color: {MUTED};
+                border: 1px solid {BORDER};
+                border-radius: 999px;
+                padding: 0; font-size: 12px;
+            }}
+            QPushButton:hover {{
+                color: {TEXT};
+                border-color: {BORDER2};
+            }}
+            QPushButton:pressed {{
+                background: rgba({_hex_to_rgb(BRAND)}, 0.12);
+            }}
+        ''')
+        eod_btn.clicked.connect(self._open_screenshots)
+        fl.addWidget(eod_btn)
+
+        fl.addStretch()
+
         sub_btn = QPushButton('Submit →')
         sub_btn.setFixedHeight(30)
         sub_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         sub_btn.setStyleSheet(f'''
             QPushButton {{
-                background: #f0f0f0; color: #0a0a0a;
-                border: none; border-radius: 8px;
-                padding: 0 18px; font-size: 12px; font-weight: 700;
+                background: {BRAND};
+                color: #ffffff;
+                border: none;
+                border-radius: 999px;
+                padding: 0 20px;
+                font-size: 12px;
+                font-weight: 600;
+                font-family: {FONT_SANS};
             }}
-            QPushButton:hover   {{ background: #ffffff; }}
-            QPushButton:pressed {{ background: #d0d0d0; }}
+            QPushButton:hover   {{ background: #0076d9; }}
+            QPushButton:pressed {{ background: #0052a0; }}
         ''')
         sub_btn.clicked.connect(self.submit_entry)
-        sl.addWidget(sub_btn)
-        b.addWidget(sub_row)
+        fl.addWidget(sub_btn)
+        b.addWidget(footer)
 
         return body
 
@@ -445,8 +499,8 @@ class JournalHUD(QWidget):
                 background: {BG2};
                 border: none;
                 border-top: 1px solid {BORDER};
-                border-bottom-left-radius: 12px;
-                border-bottom-right-radius: 12px;
+                border-bottom-left-radius: 14px;
+                border-bottom-right-radius: 14px;
             }}
         ''')
         self.log_inner = QFrame()
@@ -464,8 +518,8 @@ class JournalHUD(QWidget):
     def _section_label(self, text, color=None):
         lbl = QLabel(text)
         lbl.setStyleSheet(
-            f'color: {color or MUTED}; font-size: 9px; letter-spacing: 3px; '
-            f'font-family: "JetBrains Mono", monospace; background: transparent; border: none;'
+            f'color: {color or MUTED}; font-size: 9px; letter-spacing: 2px; '
+            f'font-family: {FONT_MONO}; background: transparent; border: none;'
         )
         return lbl
 
@@ -474,20 +528,21 @@ class JournalHUD(QWidget):
         s.setStyleSheet(f'color: {BORDER};')
         return s
 
-    def _textarea_style(self, accent=None):
-        ac = accent or TEAL
+    def _textarea_style(self, secondary=False):
+        brand_rgb = _hex_to_rgb(BRAND)
         return f'''
             QTextEdit {{
-                background: {BG2};
+                background: {BG2 if not secondary else BG3};
                 color: {TEXT};
                 border: 1px solid {BORDER};
-                border-radius: 8px;
-                padding: 7px 10px;
-                font-size: 13px;
-                font-family: system-ui, -apple-system, sans-serif;
+                border-radius: 10px;
+                padding: 8px 11px;
+                font-size: {'12px' if secondary else '13px'};
+                font-family: {FONT_SANS};
             }}
             QTextEdit:focus {{
-                border-color: #3a3a3a;
+                border-color: rgba({brand_rgb}, 0.55);
+                background: {BG2};
             }}
         '''
 
@@ -499,7 +554,10 @@ class JournalHUD(QWidget):
                     color: #facc15;
                     border: 1px solid #facc15;
                     border-radius: 999px;
-                    padding: 0 12px; font-size: 11px; font-weight: 600;
+                    padding: 0 12px;
+                    font-size: 11px;
+                    font-weight: 600;
+                    font-family: {FONT_SANS};
                 }}
             '''
         return f'''
@@ -508,38 +566,46 @@ class JournalHUD(QWidget):
                 color: {MUTED};
                 border: 1px solid {BORDER};
                 border-radius: 999px;
-                padding: 0 12px; font-size: 11px;
+                padding: 0 12px;
+                font-size: 11px;
+                font-family: {FONT_SANS};
             }}
             QPushButton:hover {{
                 color: {TEXT};
-                border-color: rgba(255,255,255,0.2);
+                border-color: {BORDER2};
             }}
         '''
 
     def _emo_style(self, selected, emo='Neutral'):
-        color = EMO_COLOR.get(emo, TEAL)
+        color = EMO_COLOR.get(emo, BRAND)
         rgb   = _hex_to_rgb(color)
         if selected:
             return f'''
                 QPushButton {{
-                    background: rgba({rgb}, 0.15);
+                    background: rgba({rgb}, 0.16);
                     color: {color};
                     border: 1px solid {color};
                     border-radius: 999px;
-                    padding: 0 10px; font-size: 11px;
+                    padding: 0 10px;
+                    font-size: 11px;
+                    font-family: {FONT_SANS};
                 }}
             '''
+        # Idle: faint signal tint so taxonomy stays readable without rainbow noise
         return f'''
             QPushButton {{
                 background: rgba({rgb}, 0.05);
-                color: rgba({rgb}, 0.7);
-                border: 1px solid rgba({rgb}, 0.18);
+                color: rgba({rgb}, 0.55);
+                border: 1px solid rgba({rgb}, 0.22);
                 border-radius: 999px;
-                padding: 0 10px; font-size: 11px;
+                padding: 0 10px;
+                font-size: 11px;
+                font-family: {FONT_SANS};
             }}
             QPushButton:hover {{
                 color: {color};
-                border-color: rgba({rgb}, 0.4);
+                border-color: rgba({rgb}, 0.5);
+                background: rgba({rgb}, 0.1);
             }}
         '''
 
@@ -558,17 +624,18 @@ class JournalHUD(QWidget):
     def _enter_pill(self):
         self.hud.hide()
         self.pill.show()
-        self.setFixedSize(230, 36)
+        # Shadow margins: 10px each side from root layout
+        self.setFixedSize(PILL_W + 20, PILL_H + 20)
         if self._pill_pos is not None:
             # Return to wherever the user last had it
             scr = self._active_screen()
-            x = max(scr.left(), min(self._pill_pos.x(), scr.right() - 230))
-            y = max(scr.top(),  min(self._pill_pos.y(), scr.bottom() - 36))
+            x = max(scr.left(), min(self._pill_pos.x(), scr.right() - (PILL_W + 20)))
+            y = max(scr.top(),  min(self._pill_pos.y(), scr.bottom() - (PILL_H + 20)))
             self.move(x, y)
         else:
             # First launch default: top-right of primary screen
             scr = self._screen
-            self.move(scr.x() + int(scr.width() * 0.75) - 115, scr.top() + 16)
+            self.move(scr.x() + int(scr.width() * 0.75) - (PILL_W // 2), scr.top() + 16)
 
     def _enter_hud(self):
         pill_pos = self.pos()
@@ -577,7 +644,7 @@ class JournalHUD(QWidget):
         self._refresh_log()
         self.hud.show()
         self._fit_window()
-        x = max(scr.left(), min(pill_pos.x(), scr.right() - 380))
+        x = max(scr.left(), min(pill_pos.x(), scr.right() - 400))
         y = max(scr.top(),  min(pill_pos.y(), scr.bottom() - self.height()))
         self.move(x, y)
         QTimer.singleShot(50, lambda: self.textarea.setFocus())
@@ -593,13 +660,12 @@ class JournalHUD(QWidget):
             return
         self.setMinimumSize(0, 0)
         scr = self._active_screen()
-        self.setMaximumSize(380, scr.height() - 48)
-        # Sum known fixed heights rather than relying on sizeHint
-        # header=40, body_margins=22, thought_lbl=16, emotion_lbl=16,
-        # 3 emotion rows=72, lessons_lbl=16, submit_row=34, 8 gaps of 8px=64, log=34
-        fixed = 40 + 22 + 16 + 16 + 72 + 16 + 34 + 64 + 34
+        # 380 panel + 20 shadow margins
+        self.setMaximumSize(400, scr.height() - 48)
+        # header=40, body margins~26, labels, 3 emotion rows, footer, gaps, log
+        fixed = 40 + 26 + 16 + 16 + 72 + 16 + 36 + 70 + 34
         h = fixed + self.textarea.height() + self.lesson_box.height()
-        self.setFixedSize(380, max(320, h))
+        self.setFixedSize(400, max(340, h + 20))
 
     def toggle(self):
         if self.is_minimised:
@@ -628,6 +694,10 @@ class JournalHUD(QWidget):
     def _toggle_morning(self):
         self.morning_checkin = not self.morning_checkin
         self.morning_btn.setStyleSheet(self._tag_btn_style(self.morning_checkin))
+
+    def _open_screenshots(self):
+        subprocess.Popen(['explorer', str(_SCREENSHOTS).replace('/', '\\')])
+
 
     def _toggle_emotion(self, emo):
         btn = self.emotion_btns[emo]
@@ -699,12 +769,12 @@ class JournalHUD(QWidget):
                 pill = QLabel(f'{t} · {txt}')
                 pill.setStyleSheet(f'''
                     color: {MUTED};
-                    background: rgba(255,255,255,0.03);
+                    background: {BG3};
                     border: 1px solid {BORDER};
                     border-radius: 999px;
                     padding: 2px 8px;
                     font-size: 10px;
-                    font-family: "JetBrains Mono", monospace;
+                    font-family: {FONT_MONO};
                 ''')
                 self.log_layout.insertWidget(self.log_layout.count() - 1, pill)
         except Exception:
@@ -719,10 +789,8 @@ class JournalHUD(QWidget):
 
     def _pulse(self):
         self._pulse_on = not self._pulse_on
-        if is_rth():
-            c = GREEN if self._pulse_on else 'rgba(34,197,94,0.25)'
-        else:
-            c = '#333'
+        brand_rgb = _hex_to_rgb(BRAND)
+        c = BRAND if self._pulse_on else f'rgba({brand_rgb}, 0.22)'
         s = f'color: {c}; font-size: 8px;'
         self.pill_dot.setStyleSheet(s)
         self.hud_dot.setStyleSheet(s)
