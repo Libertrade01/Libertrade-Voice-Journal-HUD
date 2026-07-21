@@ -729,7 +729,8 @@ class JournalHUD(QWidget):
             print(f'[submit] error: {e}')
 
         triggered = self.selected_emotions & TRIGGER_EMOTIONS
-        if triggered and entry_id:
+        if triggered:
+            # Fire coach even if Supabase insert failed — still show the overlay
             self._fire_coach(text, list(self.selected_emotions), entry_id)
 
         self.collapse()
@@ -748,6 +749,8 @@ class JournalHUD(QWidget):
     def _on_coach_response(self, tier, message):
         self._overlay = CoachOverlay(tier, message)
         self._overlay.show()
+        if not self._coach_thread.entry_id:
+            return
         try:
             update_ai_response(self._coach_thread.entry_id, f'[{tier}] {message}')
         except Exception as e:

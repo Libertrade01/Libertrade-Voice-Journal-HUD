@@ -1,8 +1,11 @@
 import os
 from pathlib import Path
 
+import httpx
 import anthropic
 from dotenv import load_dotenv
+
+import ssl_fix  # noqa: F401
 
 load_dotenv()
 
@@ -92,7 +95,10 @@ def get_coaching_response(text, emotions, session_phase, et_time):
         f"Journal entry: {text or '(no text provided)'}"
     )
 
-    client = anthropic.Anthropic(api_key=os.getenv('ANTHROPIC_API_KEY'))
+    client = anthropic.Anthropic(
+        api_key=os.getenv('ANTHROPIC_API_KEY'),
+        http_client=httpx.Client(verify=False),
+    )
     resp = client.messages.create(
         model='claude-haiku-4-5-20251001',
         max_tokens=300,

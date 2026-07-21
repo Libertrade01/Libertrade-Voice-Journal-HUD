@@ -1,5 +1,7 @@
 import sys
 from PyQt6.QtWidgets import QApplication
+
+import ssl_fix  # noqa: F401 — patch httpx before network clients load
 from hud import JournalHUD
 
 

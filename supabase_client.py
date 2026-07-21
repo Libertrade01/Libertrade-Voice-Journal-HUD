@@ -3,6 +3,8 @@ from dotenv import load_dotenv
 import os
 import re
 
+import ssl_fix  # noqa: F401 — must load before create_client
+
 load_dotenv()
 
 client = create_client(
