@@ -1,7 +1,7 @@
 """
 Run once to:
-  1. Generate icon.ico (custom LibertradeDeck icon)
-  2. Create a 'Libertrade Journal' shortcut on the Desktop
+  1. Generate icon.ico (Sentinel brand mark)
+  2. Create a 'Sentinel' shortcut on the Desktop
 """
 import os, sys, subprocess
 
@@ -15,44 +15,47 @@ except ImportError:
 PROJECT = os.path.dirname(os.path.abspath(__file__))
 ICON    = os.path.join(PROJECT, 'icon.ico')
 
+# Sentinel palette
+GRAPHITE = '#111217'
+TEAL     = '#2dd4bf'
+TEAL_DIM = '#1a3d3a'
+SURFACE  = '#16171e'
+
+
 def make_icon(size=256):
+    """Graphite tile + teal sentinel mark (concentric watch rings + pulse)."""
     img  = Image.new('RGBA', (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    r = size // 5  # corner radius
+    r = size // 5
 
-    # Graphite background (Trade Desk)
-    draw.rounded_rectangle([0, 0, size - 1, size - 1], radius=r, fill='#111217')
+    # Graphite rounded tile
+    draw.rounded_rectangle([0, 0, size - 1, size - 1], radius=r, fill=GRAPHITE)
 
-    # Saltire blue header strip (top third — references the HUD pill)
-    strip_h = size // 3
-    draw.rounded_rectangle([0, 0, size - 1, strip_h], radius=r, fill='#0065bd')
-    # Square off the bottom of the strip
-    draw.rectangle([0, strip_h - r, size, strip_h], fill='#0065bd')
+    # Subtle teal top edge (brand cue at small sizes)
+    strip_h = max(6, size // 14)
+    draw.rounded_rectangle([0, 0, size - 1, strip_h + r], radius=r, fill=TEAL)
+    draw.rectangle([0, strip_h, size, strip_h + r + 2], fill=GRAPHITE)
 
-    # Dark pulse dot (left side of strip, like the HUD)
-    dot_r = size // 16
-    dot_x = size // 5
-    dot_y = strip_h // 2
+    cx = cy = size // 2
+    # Outer watch ring
+    outer = size * 0.34
     draw.ellipse(
-        [dot_x - dot_r, dot_y - dot_r, dot_x + dot_r, dot_y + dot_r],
-        fill='#111217'
+        [cx - outer, cy - outer, cx + outer, cy + outer],
+        outline=TEAL_DIM, width=max(2, size // 48),
     )
-
-    # Two muted journal lines (lower section)
-    line_h   = max(6, size // 32)
-    line_r   = line_h // 2
-    margin_x = size // 6
-    for i, y in enumerate([
-        strip_h + size // 8,
-        strip_h + size // 8 + size // 6,
-    ]):
-        width = [size - margin_x * 2, int((size - margin_x * 2) * 0.65)][i]
-        draw.rounded_rectangle(
-            [margin_x, y, margin_x + width, y + line_h],
-            radius=line_r,
-            fill='#2a2d38'
-        )
+    # Mid ring
+    mid = size * 0.22
+    draw.ellipse(
+        [cx - mid, cy - mid, cx + mid, cy + mid],
+        outline=TEAL, width=max(2, size // 36),
+    )
+    # Pulse core
+    core = size * 0.08
+    draw.ellipse(
+        [cx - core, cy - core, cx + core, cy + core],
+        fill=TEAL,
+    )
 
     return img
 
@@ -60,13 +63,22 @@ base = make_icon(256)
 sizes = [256, 128, 64, 48, 32, 16]
 variants = [base.resize((s, s), Image.LANCZOS) for s in sizes]
 variants[0].save(ICON, format='ICO', append_images=variants[1:])
-print(f'Icon saved → {ICON}')
+print(f'Icon saved -> {ICON}')
 
 # ── 2. Create Desktop shortcut ────────────────────────────────────────────────
 desktop   = os.path.join(os.environ['USERPROFILE'], 'Desktop')
-lnk_path  = os.path.join(desktop, 'Libertrade Journal.lnk')
+lnk_path  = os.path.join(desktop, 'Sentinel.lnk')
+# Remove old journal shortcut name if present
+old_lnk = os.path.join(desktop, 'Libertrade Journal.lnk')
+if os.path.exists(old_lnk):
+    try:
+        os.remove(old_lnk)
+    except OSError:
+        pass
+
 pythonw   = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
 main_py   = os.path.join(PROJECT, 'main.py')
+desc = "Sentinel — your always-on mental-game agent"
 
 ps = f"""
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut('{lnk_path}')
@@ -74,10 +86,10 @@ $s.TargetPath      = '{pythonw}'
 $s.Arguments       = '"{main_py}"'
 $s.WorkingDirectory= '{PROJECT}'
 $s.IconLocation    = '{ICON}'
-$s.Description     = 'Libertrade Journal HUD'
+$s.Description     = '{desc}'
 $s.Save()
 """
 
 subprocess.run(['powershell', '-Command', ps], check=True)
-print(f'Shortcut created → {lnk_path}')
-print('Done. You can now launch from your Desktop.')
+print(f'Shortcut created -> {lnk_path}')
+print('Done. You can now launch Sentinel from your Desktop.')

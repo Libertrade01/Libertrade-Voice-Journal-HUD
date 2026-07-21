@@ -28,7 +28,7 @@ BORDER = '#22242e'
 BORDER2 = '#2a2d38'
 TEXT   = '#e8eaef'
 MUTED  = '#6b7280'
-BRAND  = '#0065bd'
+BRAND  = '#2dd4bf'  # Sentinel teal
 GREEN  = '#22c55e'
 AMBER  = '#f59e0b'
 RED    = '#ef4444'
@@ -455,16 +455,16 @@ class JournalHUD(QWidget):
         sub_btn.setStyleSheet(f'''
             QPushButton {{
                 background: {BRAND};
-                color: #ffffff;
+                color: #0a0d12;
                 border: none;
                 border-radius: 999px;
                 padding: 0 20px;
                 font-size: 12px;
-                font-weight: 600;
+                font-weight: 700;
                 font-family: {FONT_SANS};
             }}
-            QPushButton:hover   {{ background: #0076d9; }}
-            QPushButton:pressed {{ background: #0052a0; }}
+            QPushButton:hover   {{ background: #5eead4; }}
+            QPushButton:pressed {{ background: #14b8a6; }}
         ''')
         sub_btn.clicked.connect(self.submit_entry)
         fl.addWidget(sub_btn)
